@@ -1,0 +1,136 @@
+import pathlib
+import re
+import shutil
+import subprocess
+
+
+def _sanitize_path(path: str) -> str:
+    """
+    Path sanitization logic from
+    claude-code:src/utils/sessionStoragePortable.ts:311
+
+    Arguements
+    ----------
+    path: str
+        Taking input as a str because the output is also a str
+        It is not a path. It could be made to be a path
+
+    Returns
+    -------
+    str
+        Sanitized path
+    """
+
+    # TODO(dbk): there is additional logic in claude's source code to handle
+    # paths larger than 200 (Most file system's limit is 256)
+    # It truncates the sanitized string to 200 chars and appends a 36 char hash
+    # of the path
+    # It either uses bun.Hash (WyHash) or a SimpleHash() function that it
+    # defines itself.
+    # I'm assuming that most claude code instances would support hashing and
+    # hence WyHash is the most likely used.
+    # To use WyHash in python I would have to add an extra package which is not
+    # worth the hassle. So, just don't have long ass names and you will be fine
+    return re.sub(pattern=r"[^a-zA-Z0-9]", string=path, repl="-")
+
+
+def _project_dir(path) -> pathlib.Path:
+    """
+    Returns the path of claude's project folder
+
+    Arguements
+    ----------
+    path: str | os.Pathlike
+        The path of the CWD that claude was spanned in
+        Anything that pathlib.Path() would take as an argument works here
+
+    Returns
+    -------
+    pathlib.Path
+        The path to the project folder
+    """
+    # Use the resolved path (just like claude does)
+    # Particularly important in macOS where `mktemp` returns a
+    # `/var/folders/T` which is actually `/private/var/folders/T`
+    path = pathlib.Path(path).resolve()
+    return pathlib.Path.home() / ".claude" / "projects" /\
+        _sanitize_path(str(path))
+
+
+def is_logged_in() -> bool:
+    """
+    The actual logged in status of claude. Tests it with a sample message
+    to be sure.
+    """
+    if subprocess.run(
+            [claude_path_get(), "auth", "status"],
+            capture_output=True,
+            text=True
+    ).returncode == 1:
+        return False
+    return _simple_complete("Say 'POTATO' and only 'POTATO'")\
+        .strip() == "POTATO"
+
+
+def claude_path_get():
+    """
+    I don't know if this is actually necessary.
+    But if you don't raise an exception from shutil.which(), then you would
+    be passing `None` to subprocess.run() which would result in a
+    FileNotFoundError but with `None` as the filename. When you are calling
+    subprocess.run()  with different commands it is useful to know which
+    command is missing. Hence the existence of this despite paining my soul
+    to use exceptions.
+    """
+    ret = shutil.which("claude")
+    if ret is None:
+        raise FileNotFoundError("claude is not in $PATH")
+    else:
+        return ret
+
+
+def _simple_complete(user_prompt: str) -> str:
+    """
+    A simple prompt-in-text-out function
+
+    Parameters
+    ----------
+    user_prompt: str
+
+    Returns
+    -------
+    str
+        As we invoke subprocess.run() with text=True, the stdout attribute
+        should be `not None`. Hence we should always have a valid str
+    """
+    # We don't check for login here.
+    # The is_logged_in() function itself uses this to check if we are logged
+    # in. Hence don't use it else where. A general rule of thumb would be
+    # to assume that `_*()` functions don't check for login.
+    # All the publically exposed functions should check for login
+    return subprocess.run([claude_path_get(),
+                           # We don't need the jsonl file
+                           "--no-session-persistence",
+                           "--print",
+                           user_prompt,
+                           # Empty system prompt. This doesn't prevent the
+                           # <system_reminder> prompts from being injected.
+                           "--system-prompt",
+                           "",
+                           "--tools",  # Don't allow any tools
+                           "",
+                           # Disable skills and commands
+                           "--disable-slash-commands",
+                           # Disable WebFetch, built-in tools for running
+                           # commands
+                           "--restricted",
+                           "--safe-mode"  # Disables all customizations
+                           ], capture_output=True,
+                          text=True).stdout
+
+
+def create():
+    p = subprocess.run([claude_path_get(), "-p", "Say Potato and Only potato"],
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    print(p)
+    return

@@ -18,3 +18,13 @@ build-backend = "uv_build"
 
 [tool.uv]
 link-mode = "copy"
+
+[dependency-groups]
+dev = [
+    "autopep8>=2.3.2",
+    "pycodestyle>=2.15.0",
+    "pytest>=9.2.0",
+]
+
+[pycodestyle]
+max_line_length = 79
