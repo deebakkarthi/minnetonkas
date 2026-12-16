@@ -1,7 +1,10 @@
+import os
 import pathlib
 import re
 import shutil
 import subprocess
+import tempfile
+import uuid
 
 
 def _sanitize_path(path: str) -> str:
@@ -57,16 +60,37 @@ def _project_dir(path) -> pathlib.Path:
         _sanitize_path(str(path))
 
 
+def run(args: list[str], **kwargs) -> subprocess.CompletedProcess:
+    """
+    Wrapper around subprocess.run()
+    Right now its only use is to remove the ANTHROPIC_API_KEY env var
+    In the future, there may be other operations that should be performed.
+
+    Arguments
+    ---------
+    args: list[str]
+        cmdline args
+    **kwargs: dict
+        Keyword arguments for subprocess.run()
+
+    Returns
+    -------
+    subprocess.CompletedProcess
+    """
+    os.environ.pop("ANTHROPIC_API_KEY", None)
+    return subprocess.run([claude_path_get()]+args,
+                          **kwargs)
+
+
 def is_logged_in() -> bool:
     """
     The actual logged in status of claude. Tests it with a sample message
     to be sure.
     """
-    if subprocess.run(
-            [claude_path_get(), "auth", "status"],
+    if run(["auth", "status"],
             capture_output=True,
             text=True
-    ).returncode == 1:
+           ).returncode == 1:
         return False
     return _simple_complete("Say 'POTATO' and only 'POTATO'")\
         .strip() == "POTATO"
@@ -108,29 +132,35 @@ def _simple_complete(user_prompt: str) -> str:
     # in. Hence don't use it else where. A general rule of thumb would be
     # to assume that `_*()` functions don't check for login.
     # All the publically exposed functions should check for login
-    return subprocess.run([claude_path_get(),
-                           # We don't need the jsonl file
-                           "--no-session-persistence",
-                           "--print",
-                           user_prompt,
-                           # Empty system prompt. This doesn't prevent the
-                           # <system_reminder> prompts from being injected.
-                           "--system-prompt",
-                           "",
-                           "--tools",  # Don't allow any tools
-                           "",
-                           # Disable skills and commands
-                           "--disable-slash-commands",
-                           # Disable WebFetch, built-in tools for running
-                           # commands
-                           "--restricted",
-                           "--safe-mode"  # Disables all customizations
-                           ], capture_output=True,
-                          text=True).stdout
+    return run(["--no-session-persistence",  # We don't need the jsonl file
+                "--print",
+                user_prompt,
+                # Empty system prompt. This doesn't prevent the
+                # <system_reminder> prompts from being injected.
+                "--system-prompt",
+                "",
+                "--tools",  # Don't allow any tools
+                "",
+                # Disable skills and commands
+                "--disable-slash-commands",
+                # Disable WebFetch, built-in tools for running
+                # commands
+                "--restricted",
+                "--safe-mode"  # Disables all customizations
+                ], capture_output=True, text=True).stdout
 
 
-def create():
-    p = subprocess.run([claude_path_get(), "-p", "Say Potato and Only potato"],
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    print(p)
+def agent(user_prompt: str) -> pathlib.Path:
+    """
+    Run claude in agentic mode with the given prompt. Returns the path of
+    the workspace used.
+    """
+    with tempfile.TemporaryDirectory(prefix="minnetonkas-") as tmpdirname:
+        session_id = str(uuid.uuid4())
+
+        p = run(["--print",
+                 "--session-id", session_id,
+                 "--system-prompt", "",
+                 "--dangerously-skip-permissions"
+                 ])
     return
