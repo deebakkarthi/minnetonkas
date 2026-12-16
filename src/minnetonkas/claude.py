@@ -1,3 +1,4 @@
+import json
 import os
 import pathlib
 import re
@@ -78,7 +79,12 @@ def run(args: list[str], **kwargs) -> subprocess.CompletedProcess:
     subprocess.CompletedProcess
     """
     os.environ.pop("ANTHROPIC_API_KEY", None)
-    return subprocess.run([claude_path_get()]+args,
+    return subprocess.run([claude_path_get(),
+                          # Don't read ~/.claude
+                          "--setting-sources", "project,local",
+                          # Don't use any MCP servers
+                          "--strict-mcp-config",
+                          "--mcp-config", ""] + args,
                           **kwargs)
 
 
@@ -113,7 +119,7 @@ def claude_path_get():
         return ret
 
 
-def _simple_complete(user_prompt: str) -> str:
+def _simple_complete(user_prompt: str, model="haiku") -> str:
     """
     A simple prompt-in-text-out function
 
@@ -146,21 +152,53 @@ def _simple_complete(user_prompt: str) -> str:
                 # Disable WebFetch, built-in tools for running
                 # commands
                 "--restricted",
-                "--safe-mode"  # Disables all customizations
+                "--safe-mode",  # Disables all customizations
+                "--model", model  # Use haiku by default
                 ], capture_output=True, text=True).stdout
 
 
-def agent(user_prompt: str) -> pathlib.Path:
+def agent(user_prompt: str, model:str="haiku", cwd=None) -> pathlib.Path:
     """
     Run claude in agentic mode with the given prompt. Returns the path of
     the workspace used.
     """
-    with tempfile.TemporaryDirectory(prefix="minnetonkas-") as tmpdirname:
-        session_id = str(uuid.uuid4())
 
-        p = run(["--print",
-                 "--session-id", session_id,
-                 "--system-prompt", "",
-                 "--dangerously-skip-permissions"
-                 ])
-    return
+    # Restrict reading files outside the $PWD
+    # These settings cannot be enabled using cmdline args. They have to
+    # be enabled using a ./.claude/settings.json file.
+    SETTINGS_JSON = {"permissions": {
+        "blockReadsOutsideWorkingDirectories": True,
+        "blockWritesOutsideWorkingDirectories": True
+    }
+    }
+
+    if not cwd:
+        cwd = pathlib.Path(tempfile.mkdtemp(prefix="minnetonkas-"))
+    else:
+        cwd = pathlib.Path(cwd)
+
+    (cwd / ".claude").mkdir()
+    (cwd / ".claude" / "settings.json").touch()
+
+    with open(pathlib.Path(cwd)
+              / ".claude"
+              / "settings.json",
+              "w") as f:
+        json.dump(obj=SETTINGS_JSON, fp=f)
+
+    session_id = str(uuid.uuid4())
+
+    p = run(["--print", user_prompt,
+            "--session-id", session_id,
+            "--dangerously-skip-permissions",
+            "--session-id", session_id,
+            "--model", model
+            ],
+           text=True,
+           cwd=cwd,
+           capture_output=True)
+
+    # Move the jsonl file into cwd
+    (_project_dir(cwd) / f"{session_id}.jsonl").move_into(cwd)
+
+    return cwd
