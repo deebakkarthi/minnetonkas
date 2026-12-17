@@ -157,7 +157,7 @@ def _simple_complete(user_prompt: str, model="haiku") -> str:
                 ], capture_output=True, text=True).stdout
 
 
-def agent(user_prompt: str, model:str="haiku", cwd=None) -> pathlib.Path:
+def agent(user_prompt: str, model:str="haiku", cwd:os.PathLike=None) -> pathlib.Path:
     """
     Run claude in agentic mode with the given prompt. Returns the path of
     the workspace used.
@@ -172,6 +172,7 @@ def agent(user_prompt: str, model:str="haiku", cwd=None) -> pathlib.Path:
     }
     }
 
+    # Cleanup the dir yourself
     if not cwd:
         cwd = pathlib.Path(tempfile.mkdtemp(prefix="minnetonkas-"))
     else:
@@ -191,7 +192,6 @@ def agent(user_prompt: str, model:str="haiku", cwd=None) -> pathlib.Path:
     p = run(["--print", user_prompt,
             "--session-id", session_id,
             "--dangerously-skip-permissions",
-            "--session-id", session_id,
             "--model", model
             ],
            text=True,
