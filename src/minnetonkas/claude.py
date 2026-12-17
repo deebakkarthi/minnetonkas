@@ -157,11 +157,25 @@ def _simple_complete(user_prompt: str, model="haiku") -> str:
                 ], capture_output=True, text=True).stdout
 
 
-def agent(user_prompt: str, model:str="haiku", cwd:os.PathLike=None) -> pathlib.Path:
+def agent(user_prompt: str, model:str="haiku",
+        cwd:os.PathLike=None, verbose:bool = False) -> pathlib.Path:
     """
     Run claude in agentic mode with the given prompt. Returns the path of
     the workspace used.
     """
+
+    # If verbose is passed in then we shouldn't capture the output
+    # We should let claude output to STDOUT
+
+    if verbose:
+        capture_settings = {
+                "capture_output" : False
+                }
+    else:
+        capture_settings = {
+                "text" : True,
+                "capture_output": True
+                }
 
     # Restrict reading files outside the $PWD
     # These settings cannot be enabled using cmdline args. They have to
@@ -194,9 +208,9 @@ def agent(user_prompt: str, model:str="haiku", cwd:os.PathLike=None) -> pathlib.
             "--dangerously-skip-permissions",
             "--model", model
             ],
-           text=True,
-           cwd=cwd,
-           capture_output=True)
+           cwd=cwd, **capture_settings)
+    
+    print(p)
 
     # Move the jsonl file into cwd
     (_project_dir(cwd) / f"{session_id}.jsonl").move_into(cwd)
