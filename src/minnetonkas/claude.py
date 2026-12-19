@@ -57,11 +57,15 @@ def _project_dir(path) -> pathlib.Path:
     # Particularly important in macOS where `mktemp` returns a
     # `/var/folders/T` which is actually `/private/var/folders/T`
     path = pathlib.Path(path).resolve()
-    return pathlib.Path.home() / ".claude" / "projects" /\
-        _sanitize_path(str(path))
+    return (
+        pathlib.Path.home()
+        / ".claude"
+        / "projects"
+        / _sanitize_path(str(path))
+    )
 
 
-def run(args: list[str], **kwargs) -> subprocess.CompletedProcess:
+def run(args: list[str], **kwargs) -> None:
     """
     Wrapper around subprocess.run()
     Right now its only use is to remove the ANTHROPIC_API_KEY env var
@@ -76,16 +80,44 @@ def run(args: list[str], **kwargs) -> subprocess.CompletedProcess:
 
     Returns
     -------
-    subprocess.CompletedProcess
+    None
     """
     os.environ.pop("ANTHROPIC_API_KEY", None)
-    return subprocess.run([claude_path_get(),
-                          # Don't read ~/.claude
-                          "--setting-sources", "project,local",
-                          # Don't use any MCP servers
-                          "--strict-mcp-config",
-                          "--mcp-config", ""] + args,
-                          **kwargs)
+    with subprocess.Popen(
+        [
+            claude_path_get(),
+            # Don't read ~/.claude
+            "--setting-sources",
+            "project,local",
+            # Don't use any MCP servers
+            "--strict-mcp-config",
+            "--mcp-config",
+            "",
+            # To view the realtime output
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+        ]
+        + args,
+        # To view the realtime output
+        text=True,
+        # Line buffer the output. I believe claude already
+        # line buffers i.e it splits out line by line
+        # internally, you will not get chunks that require
+        # manually '\n' searching. Setting this on just
+        # to be safe. This way when you use `iter()` over it
+        # you get neat lines.
+        bufsize=1,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        **kwargs,
+    ) as proc:
+        for line in proc.stdout:
+            print(line)
+    # Explicitly wait here
+    proc.wait()
+    return
 
 
 def is_logged_in() -> bool:
@@ -93,13 +125,11 @@ def is_logged_in() -> bool:
     The actual logged in status of claude. Tests it with a sample message
     to be sure.
     """
-    if run(["auth", "status"],
-            capture_output=True,
-            text=True
-           ).returncode == 1:
+    if run(["auth", "status"], capture_output=True, text=True).returncode == 1:
         return False
-    return _simple_complete("Say 'POTATO' and only 'POTATO'")\
-        .strip() == "POTATO"
+    return (
+        _simple_complete("Say 'POTATO' and only 'POTATO'").strip() == "POTATO"
+    )
 
 
 def claude_path_get():
@@ -138,52 +168,50 @@ def _simple_complete(user_prompt: str, model="haiku") -> str:
     # in. Hence don't use it else where. A general rule of thumb would be
     # to assume that `_*()` functions don't check for login.
     # All the publically exposed functions should check for login
-    return run(["--no-session-persistence",  # We don't need the jsonl file
-                "--print",
-                user_prompt,
-                # Empty system prompt. This doesn't prevent the
-                # <system_reminder> prompts from being injected.
-                "--system-prompt",
-                "",
-                "--tools",  # Don't allow any tools
-                "",
-                # Disable skills and commands
-                "--disable-slash-commands",
-                # Disable WebFetch, built-in tools for running
-                # commands
-                "--restricted",
-                "--safe-mode",  # Disables all customizations
-                "--model", model  # Use haiku by default
-                ], capture_output=True, text=True).stdout
+    return run(
+        [
+            "--no-session-persistence",  # We don't need the jsonl file
+            "--print",
+            user_prompt,
+            # Empty system prompt. This doesn't prevent the
+            # <system_reminder> prompts from being injected.
+            "--system-prompt",
+            "",
+            "--tools",  # Don't allow any tools
+            "",
+            # Disable skills and commands
+            "--disable-slash-commands",
+            # Disable WebFetch, built-in tools for running
+            # commands
+            "--restricted",
+            "--safe-mode",  # Disables all customizations
+            "--model",
+            model,  # Use haiku by default
+        ],
+        capture_output=True,
+        text=True,
+    ).stdout
 
 
-def agent(user_prompt: str, model:str="haiku",
-        cwd:os.PathLike=None, verbose:bool = False) -> pathlib.Path:
+def agent(
+    user_prompt: str,
+    model: str = "haiku",
+    cwd: os.PathLike = None,
+    verbose: bool = False,
+) -> pathlib.Path:
     """
     Run claude in agentic mode with the given prompt. Returns the path of
     the workspace used.
     """
 
-    # If verbose is passed in then we shouldn't capture the output
-    # We should let claude output to STDOUT
-
-    if verbose:
-        capture_settings = {
-                "capture_output" : False
-                }
-    else:
-        capture_settings = {
-                "text" : True,
-                "capture_output": True
-                }
-
     # Restrict reading files outside the $PWD
     # These settings cannot be enabled using cmdline args. They have to
     # be enabled using a ./.claude/settings.json file.
-    SETTINGS_JSON = {"permissions": {
-        "blockReadsOutsideWorkingDirectories": True,
-        "blockWritesOutsideWorkingDirectories": True
-    }
+    SETTINGS_JSON = {
+        "permissions": {
+            "blockReadsOutsideWorkingDirectories": True,
+            "blockWritesOutsideWorkingDirectories": True,
+        }
     }
 
     # Cleanup the dir yourself
@@ -195,22 +223,23 @@ def agent(user_prompt: str, model:str="haiku",
     (cwd / ".claude").mkdir()
     (cwd / ".claude" / "settings.json").touch()
 
-    with open(pathlib.Path(cwd)
-              / ".claude"
-              / "settings.json",
-              "w") as f:
+    with open(pathlib.Path(cwd) / ".claude" / "settings.json", "w") as f:
         json.dump(obj=SETTINGS_JSON, fp=f)
 
     session_id = str(uuid.uuid4())
 
-    p = run(["--print", user_prompt,
-            "--session-id", session_id,
+    run(
+        [
+            "--print",
+            user_prompt,
+            "--session-id",
+            session_id,
             "--dangerously-skip-permissions",
-            "--model", model
-            ],
-           cwd=cwd, **capture_settings)
-    
-    print(p)
+            "--model",
+            model,
+        ],
+        cwd=cwd,
+    )
 
     # Move the jsonl file into cwd
     (_project_dir(cwd) / f"{session_id}.jsonl").move_into(cwd)
