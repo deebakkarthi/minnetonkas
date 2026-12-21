@@ -114,9 +114,24 @@ def run(args: list[str], **kwargs) -> None:
         **kwargs,
     ) as proc:
         for line in proc.stdout:
-            print(line)
+            msg = json.loads(line)
+            if msg["type"] == "stream_event":
+                event = msg["event"]
+                if event.get("type") == "content_block_delta":
+                    delta = event.get("delta", {})
+                    # TODO(dbk):
+                    # This only prints out the text. If we want to print out
+                    # thinking (or to indicate that thinking is happening as
+                    # we cannot really see the thinking blocks), we have to
+                    # add more logic to handle those cases
+                    if delta.get("type") == "text_delta":
+                        print(delta.get("text", ""), end="", flush=True)
+
     # Explicitly wait here
     proc.wait()
+
+    # Claude may not output a newline at the end
+    print()
     return
 
 
@@ -243,5 +258,8 @@ def agent(
 
     # Move the jsonl file into cwd
     (_project_dir(cwd) / f"{session_id}.jsonl").move_into(cwd)
+
+    # cleanup ~/.claude/projects dir too
+    shutil.rmtree(_project_dir(cwd), ignore_errors=True)
 
     return cwd

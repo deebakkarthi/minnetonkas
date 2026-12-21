@@ -1,3 +1,4 @@
 bench/
 venv/
 __pycache__/
+results/
