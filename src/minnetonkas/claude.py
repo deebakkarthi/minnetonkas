@@ -113,19 +113,45 @@ def run(args: list[str], **kwargs) -> None:
         stderr=subprocess.STDOUT,
         **kwargs,
     ) as proc:
+        in_thinking = False
+        in_tool = False
+
         for line in proc.stdout:
             msg = json.loads(line)
             if msg["type"] == "stream_event":
                 event = msg["event"]
-                if event.get("type") == "content_block_delta":
-                    delta = event.get("delta", {})
-                    # TODO(dbk):
-                    # This only prints out the text. If we want to print out
-                    # thinking (or to indicate that thinking is happening as
-                    # we cannot really see the thinking blocks), we have to
-                    # add more logic to handle those cases
-                    if delta.get("type") == "text_delta":
-                        print(delta.get("text", ""), end="", flush=True)
+
+                match event.get("type"):
+                    case "content_block_start":
+                        content_block = event.get("content_block")
+                        match content_block.get("type"):
+                            case "thinking" | "redacted_thinking" :
+                                in_thinking = True
+                            case "tool_use":
+                                in_tool = True
+                                print(f"Tool Use {content_block.get('name')}",
+                                        flush=True)
+                    case "content_block_delta":
+                        delta = event.get("delta", {})
+                        match delta.get("type"):
+                            case "text_delta":
+                                print(delta.get("text", ""), end="", flush=True)
+                            case "thinking_delta":
+                                print(f"\rThinking", end="", flush=True)
+                            case "input_json_delta":
+                                print(delta.get("partial_json"), end="",
+                                        flush=True)
+                    case "content_block_stop":
+                        # We don't really get the type of stop in
+                        # ContentBlockStop. That is why we have to keep track
+                        # of which block we are in ourselves.
+                        if in_tool:
+                            in_tool = False
+                        if in_thinking:
+                            in_thinking = False
+
+                        # We have to print a new line for all the blocks
+                        print(f"\n{'-'*80}", flush=True)
 
     # Explicitly wait here
     proc.wait()
@@ -219,15 +245,20 @@ def agent(
     the workspace used.
     """
 
-    # Restrict reading files outside the $PWD
-    # These settings cannot be enabled using cmdline args. They have to
-    # be enabled using a ./.claude/settings.json file.
+    # TODO(dbk):
+    # I want claude to not touch things outside $PWD but the following
+    # settings also block the usage of python. I understand why they
+    # do that - you can write to python script to circumvent the blocked
+    # Read/Write tools.
+    #
+    # This has to be fixed. Right now we are just gonna allow R/W and
+    # hope that claude follows instructions.
     SETTINGS_JSON = {
-        "permissions": {
-            "blockReadsOutsideWorkingDirectories": True,
-            "blockWritesOutsideWorkingDirectories": True,
-        }
-    }
+            #"permissions": {
+            #    "blockReadsOutsideWorkingDirectories": True,
+            #    "blockWritesOutsideWorkingDirectories": True,
+            #}
+            }
 
     # Cleanup the dir yourself
     if not cwd:
