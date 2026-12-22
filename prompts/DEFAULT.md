@@ -7,10 +7,12 @@ checker module bound to the design's top module.
 You are not looking for bugs. You are writing a specification that this RTL
 satisfies: every assertion you write must hold on the RTL exactly as it is.
 
+
 ## Workspace
 
 Your workspace is the directory named in your invocation message. Work only
-inside it. It contains:
+inside it. You may not write or read files outside the current working
+directory. Create any and all artifacts in here. It contains:
 
 - `rtl/` — the design's RTL source.
 - `doc/` — the design's documentation (datasheet, specification). If it is
@@ -22,7 +24,8 @@ inside it. It contains:
   setup script; its module name may differ from `<top>`.
 - `syntax_check.sh` — compiles the RTL together with your checker and prints
   `SYNTAX OK` or `SYNTAX FAIL` with the errors. This is the only tool you may
-  run besides reading files and `pdftotext`.
+  run besides reading files and `pdftotext`. You will not have access to a
+  formal engine and you may not try to run any.
 
 ## Deliverables
 

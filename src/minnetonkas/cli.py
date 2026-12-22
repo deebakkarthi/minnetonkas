@@ -9,7 +9,7 @@ import tempfile
 import uuid
 import subprocess
 
-from minnetonkas.claude import claude_path_get, _project_dir
+from minnetonkas.claude import claude_path_get, project_dir
 # import minnetonkas.claude
 
 PROGNAME = "minnetonkas"
@@ -134,7 +134,7 @@ def main() -> int:
     # Cleanup
     for b in benchmarks:
         # Move the jsonl file into cwd
-        (_project_dir(b.tmpdirname) / f"{b.session_id}.jsonl").move_into(
+        (project_dir(b.tmpdirname) / f"{b.session_id}.jsonl").move_into(
             b.tmpdirname)
 
         # Copy over the files
@@ -145,6 +145,6 @@ def main() -> int:
         shutil.rmtree(b.tmpdirname)
 
         # cleanup ~/.claude/projects dir too
-        shutil.rmtree(_project_dir(b.tmpdirname), ignore_errors=True)
+        shutil.rmtree(project_dir(b.tmpdirname), ignore_errors=True)
 
     return 0
