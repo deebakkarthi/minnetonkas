@@ -10,7 +10,7 @@ import uuid
 import subprocess
 
 from minnetonkas.claude import claude_path_get, project_dir
-# import minnetonkas.claude
+import minnetonkas.result
 
 PROGNAME = "minnetonkas"
 
@@ -23,40 +23,7 @@ class Benchmark:
     session_id: str
 
 
-def main() -> int:
-    # Do this first so that we don't have to worry about it anymore.
-    os.environ.pop("ANTHROPIC_API_KEY", None)
-
-    parser = argparse.ArgumentParser(
-        prog=PROGNAME,
-        description="SystemVerilog Assertion generation benchmark for\
-                    agents",
-    )
-
-    _ = parser.add_argument(
-        "--benchmark",
-        help="DIR containing benchmarks. Each design should be placed\
-                  under a separate folder under DIR. Defaults to ./bench",
-        required=False,
-        default="./bench",
-    )
-    _ = parser.add_argument(
-        "--prompt",
-        help="Prompt path. Defaults to ./prompts/DEFAULT.md",
-        required=False,
-        default="./prompts/DEFAULT.md",
-    )
-    _ = parser.add_argument(
-        "--model",
-        help="MODEL to be used. Defaults to `haiku`",
-        required=False,
-        default="haiku",
-        type=str
-    )
-    _ = parser.add_argument("-v", "--verbose", action="store_true")
-
-    args = parser.parse_args()
-
+def bench_handler(args):
     benchmark_path = pathlib.Path(args.benchmark)
     prompt_path = pathlib.Path(args.prompt)
 
@@ -124,14 +91,10 @@ def main() -> int:
                               cwd=b.tmpdirname,
                               ) for b in benchmarks]
 
-    for p in procs:
-        p.wait()
-
-    for p in procs:
-        if p.returncode != 0:
-            raise subprocess.CalledProcessError
+    proc_status(procs=procs, labels=[b.name for b in benchmarks])
 
     # Cleanup
+    # Do cleanup regardless of the error code
     for b in benchmarks:
         # Move the jsonl file into cwd
         (project_dir(b.tmpdirname) / f"{b.session_id}.jsonl").move_into(
@@ -147,4 +110,139 @@ def main() -> int:
         # cleanup ~/.claude/projects dir too
         shutil.rmtree(project_dir(b.tmpdirname), ignore_errors=True)
 
-    return 0
+    ret = 0
+    for idx, p in enumerate(procs):
+        if p.returncode != 0:
+            ret = 1
+            print(f"{PROGNAME}: {benchmarks[idx].name} exited with non-zero error code",
+                  file=sys.stderr)
+    return ret
+
+
+def proc_status(procs: list[subprocess.Popen], labels: list[str]):
+    longest_name = max([len(l) for l in labels])
+    status = [False] * len(procs)
+    done_nr = 0
+    curr = 0
+    while done_nr != len(procs):
+        if status[curr]:
+            curr = (curr + 1) % len(procs)
+        else:
+            try:
+                procs[curr].wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                # Check the next process
+                curr = (curr + 1) % len(procs)
+            else:
+                done_nr += 1
+                status[curr] = True
+        for l, s in zip(labels, status):
+            print(f"\x1b[2K{l:{longest_name}}\t{'Done' if s else 'Running'}")
+        # Move back up to the start
+        print(f"\033[{len(procs)}A", end="")
+    # Move down all the lines
+    print("\n"*len(procs), end="")
+    return
+
+
+def jg_handler(args):
+    # Result dir wasn't provided and default path doesn't have any results
+    if args.result_dir is None:
+        print(f"{PROGNAME}: ./results is empty", file=sys.stderr)
+        sys.exit(1)
+
+    result_dir = pathlib.Path(args.result_dir)
+
+    if not result_dir.is_dir():
+        print(f"{PROGNAME}: {str(result_dir)} couldn't be accessed.",
+              file=sys.stderr)
+        sys.exit(1)
+
+    designs = list(result_dir.iterdir())
+
+    procs = [subprocess.Popen(args=[shutil.which("jg"), "-batch", "./fpv.tcl"],
+                              cwd=design,
+                              stdout=subprocess.DEVNULL,
+                              stderr=subprocess.STDOUT,)
+             for design in designs]
+    proc_status(procs=procs, labels=[d.name for d in designs])
+
+    ret = 0
+    for idx, p in enumerate(procs):
+        if p.returncode != 0:
+            ret = 1
+            print(f"{PROGNAME}: Jasper exited with non-zero return code for {designs[idx]}",
+                  file=sys.stderr)
+    return ret
+
+
+def results_handler(args):
+    print(args)
+    return
+
+
+def main() -> int:
+    # Do this first so that we don't have to worry about it anymore.
+    os.environ.pop("ANTHROPIC_API_KEY", None)
+
+    parser = argparse.ArgumentParser(
+        prog=PROGNAME,
+        description="SystemVerilog Assertion generation benchmark for\
+                    agents",
+    )
+    subparsers = parser.add_subparsers(title="minnetonkas commands",
+                                       dest="command")
+
+    # Parsers for different subcommands
+    parser_bench = subparsers.add_parser("bench", help="Run benchmarks")
+    parser_jg = subparsers.add_parser("jg",
+                                      help="Run JasperGold on a result dir")
+    parser_results = subparsers.add_parser("results", help="Summarize results")
+
+    # Benchmark subcommand
+    _ = parser_bench.add_argument(
+        "--benchmark",
+        help="DIR containing benchmarks. Each design should be placed\
+                  under a separate folder under DIR. Defaults to ./bench",
+        required=False,
+        default="./bench",
+    )
+    _ = parser_bench.add_argument(
+        "--prompt",
+        help="Prompt path. Defaults to ./prompts/DEFAULT.md",
+        required=False,
+        default="./prompts/DEFAULT.md",
+    )
+    _ = parser_bench.add_argument(
+        "--model",
+        help="MODEL to be used. Defaults to `haiku`",
+        required=False,
+        default="haiku",
+        type=str
+    )
+    _ = parser_bench.add_argument("-v", "--verbose", action="store_true")
+
+    # Jasper subcommands
+    _ = parser_jg.add_argument("result_dir", type=str,
+                               metavar="RESULT_DIR",
+                               help="Path to a results dir. Defaults to ./results/<most recent>",
+                               nargs="?", default=minnetonkas.result.most_recent())
+
+    # Results subcommands
+    _ = parser_results.add_argument("result_dir", type=str,
+                                    metavar="RESULT_DIR",
+                                    help="Path to a results dir. Defaults to ./results/<most recent>",
+                                    nargs="?", default=minnetonkas.result.most_recent())
+
+    args = parser.parse_args()
+
+    ret = 0
+    match args.command:
+        case "bench":
+            ret = bench_handler(args)
+        case "jg":
+            ret = jg_handler(args)
+        case "results":
+            ret = results_handler(args)
+
+    return ret
